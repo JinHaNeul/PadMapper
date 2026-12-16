@@ -24,6 +24,12 @@ class MapperEngine(
 ) {
     @Volatile private var running = false
     @Volatile private var pendingConfig: MappingConfig? = null
+
+    /**
+     * While true (the layout editor is open) every finger is lifted and nothing is injected, so
+     * pressing controller buttons to bind them never touches the game.
+     */
+    @Volatile var paused = false
     private var thread: Thread? = null
 
     @Volatile var framesSent = 0L
@@ -64,6 +70,7 @@ class MapperEngine(
         var next = System.nanoTime()
         var lastMs = SystemClock.uptimeMillis()
         var injectorWasReady = InjectorClient.service != null
+        var wasPaused = false
         DiagLog.i("Mapper started: profile '${cfg.name}' at ${cfg.frameRateHz} Hz")
 
         try {
@@ -92,9 +99,15 @@ class MapperEngine(
                 }
                 injectorWasReady = ready
 
+                val isPaused = paused
+                if (isPaused != wasPaused) {
+                    wasPaused = isPaused
+                    if (!isPaused) mapper.reset() // start clean: no half-held buttons or stale gyro
+                }
+
                 holder.read(state)
-                pointers.beginFrame()
-                if (ready && state.connected) mapper.frame(state, now, dt, pointers)
+                pointers.beginFrame() // with no touch() calls this frame, endFrame lifts every finger
+                if (ready && state.connected && !isPaused) mapper.frame(state, now, dt, pointers)
                 batch.clear()
                 pointers.endFrame(now, batch)
                 if (!batch.isEmpty && ready) {

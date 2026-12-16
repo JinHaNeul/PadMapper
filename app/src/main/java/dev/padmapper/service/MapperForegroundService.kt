@@ -60,6 +60,16 @@ class MapperForegroundService : Service() {
             private set
         @Volatile var engine: MapperEngine? = null
             private set
+        /** File name of the layout the mapper is running. */
+        @Volatile var profileFile: String? = null
+            private set
+
+        /** Set by the overlay editor: lift all fingers and stop injecting while it is open. */
+        @Volatile var injectionPaused = false
+            set(value) {
+                field = value
+                engine?.paused = value
+            }
 
         private val listeners = mutableSetOf<() -> Unit>()
         fun addListener(l: () -> Unit) = synchronized(listeners) { listeners += l }
@@ -85,12 +95,35 @@ class MapperForegroundService : Service() {
     private var displayListener: DisplayManager.DisplayListener? = null
     private val main = Handler(Looper.getMainLooper())
 
+    /** Follow layout edits and the quick-switcher while running. Called on the main thread. */
+    private val profileListener: (ProfileStore.Event) -> Unit = { onProfileEvent(it) }
+
+    private fun onProfileEvent(e: ProfileStore.Event) {
+        if (!running) return
+        when (e) {
+            is ProfileStore.Event.Saved -> {
+                if (e.fileName == profileFile) applyProfile(e.fileName)
+            }
+            is ProfileStore.Event.ActiveChanged -> {
+                if (e.fileName != profileFile) applyProfile(e.fileName)
+            }
+            is ProfileStore.Event.Renamed -> {
+                if (e.from == profileFile) profileFile = e.to
+            }
+            is ProfileStore.Event.Deleted -> {
+                if (e.fileName == profileFile) DiagLog.w("The running layout was deleted; it keeps running until Stop")
+            }
+            ProfileStore.Event.ListChanged -> Unit
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         DiagLog.init(this)
         controllers = ControllerManager(this)
+        ProfileStore.addListener(profileListener)
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, getString(R.string.channel_name), NotificationManager.IMPORTANCE_LOW),
@@ -187,20 +220,44 @@ class MapperForegroundService : Service() {
             return
         }
         baseConfig = cfg
+        profileFile = profileName
         val scaled = scaleToDisplay(cfg)
 
+        // The overlay editor may be listening to the controller; take the input over from it.
+        dev.padmapper.overlay.OverlayService.releaseListenOnlyInput()
         val source = controllers.start(mode, stateHolder, gyro)
         if (source == null) {
             updateStatus("No controller source - see Diagnostics")
             return
         }
         val e = MapperEngine(stateHolder, gyro)
+        e.paused = injectionPaused
         e.start(scaled)
         engine = e
         running = true
         watchDisplay()
         if (InjectorClient.service == null) DiagLog.w("Mapper running but Shizuku injection is not ready yet (${InjectorClient.status})")
         updateStatus("${cfg.name}: ${source.description}")
+    }
+
+    /** Switch the running mapper to another (or a just-saved) layout without restarting it. */
+    private fun applyProfile(fileName: String) {
+        val cfg = try {
+            ProfileStore(this).load(fileName)
+        } catch (t: Throwable) {
+            DiagLog.e("Cannot load layout $fileName; keeping the current one", t)
+            return
+        }
+        val problems = cfg.validate()
+        if (problems.any { it.startsWith("error") }) {
+            problems.forEach { DiagLog.e("Layout $fileName: $it") }
+            return
+        }
+        baseConfig = cfg
+        profileFile = fileName
+        engine?.updateConfig(scaleToDisplay(cfg))
+        DiagLog.i("Mapper now uses layout '${cfg.name}'")
+        updateStatus("${cfg.name}: ${controllers.active?.description ?: "no controller"}")
     }
 
     private fun currentDisplaySize(): Point {
@@ -249,11 +306,13 @@ class MapperForegroundService : Service() {
         controllers.stop()
         stateHolder.update { it.clearInputs(); it.connected = false }
         running = false
+        profileFile = null
         statusText = "Stopped"
         notifyListeners()
     }
 
     override fun onDestroy() {
+        ProfileStore.removeListener(profileListener)
         shutdown()
         super.onDestroy()
     }

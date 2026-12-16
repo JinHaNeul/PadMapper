@@ -2,6 +2,7 @@ package dev.padmapper.ui
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.usb.UsbManager
@@ -11,7 +12,9 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.View
+import android.text.InputType
 import android.widget.AdapterView
+import android.widget.EditText
 import android.widget.ArrayAdapter
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -26,7 +29,9 @@ import dev.padmapper.input.GamepadAccessibilityService
 import dev.padmapper.input.UsbPermissionReceiver
 import dev.padmapper.inject.InjectorClient
 import dev.padmapper.mapping.DisplayScaler
+import dev.padmapper.mapping.MappingConfig
 import dev.padmapper.mapping.ProfileStore
+import dev.padmapper.overlay.OverlayService
 import dev.padmapper.service.MapperForegroundService
 import dev.padmapper.util.DiagLog
 
@@ -44,6 +49,9 @@ class MainActivity : Activity() {
     private lateinit var profileText: TextView
     private lateinit var mapperText: TextView
     private lateinit var profileSpinner: Spinner
+    private lateinit var overlayText: TextView
+    private var profileInfos: List<ProfileStore.ProfileInfo> = emptyList()
+    private val profileListener: (ProfileStore.Event) -> Unit = { loadProfiles() }
     private lateinit var modeSpinner: Spinner
     private val prefs by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
     private val usbReceiver = UsbPermissionReceiver { runOnUiThread { refresh() } }
@@ -89,9 +97,15 @@ class MainActivity : Activity() {
             requestPermissions(runtimePermissions(), REQ_PERMS)
         }
 
-        root.header("3. Profile")
+        root.header("3. Layout templates")
         profileSpinner = Spinner(this).also { root.addView(it) }
         profileText = root.label()
+        root.row(
+            plainButton("New…") { newLayout() },
+            plainButton("Duplicate…") { duplicateLayout() },
+            plainButton("Rename…") { renameLayout() },
+            plainButton("Delete") { deleteLayout() },
+        )
         root.row(
             plainButton("Import…") { importProfile() },
             plainButton("Export…") { exportProfile() },
@@ -102,14 +116,29 @@ class MainActivity : Activity() {
             },
         )
 
-        root.header("4. Mapper")
+        root.header("4. Overlay editor")
+        overlayText = root.label()
+        root.row(
+            plainButton("Allow 'Display over other apps'") { requestOverlayPermission() },
+        )
+        root.row(
+            plainButton("Show floating controls") { showOverlay() },
+            plainButton("Hide") { OverlayService.stop(this) },
+        )
+        root.label(
+            "The floating pill sits on top of the game: Edit layout (drag icons, tap one and press a controller " +
+                "input to bind it), Show / Ghost / Hide icons, opacity, and a quick profile switcher. Outside the " +
+                "editor the icons never take touches.",
+        )
+
+        root.header("5. Mapper")
         mapperText = root.label()
         root.row(
             plainButton("Start") { startMapper() },
             plainButton("Stop") { MapperForegroundService.stop(this) },
         )
 
-        root.header("5. Keep it alive (One UI)")
+        root.header("6. Keep it alive (One UI)")
         root.label(
             "Samsung can stop background apps during long sessions. Allow 'Unrestricted' battery use and " +
                 "add PadMapper to Settings > Battery > Background usage limits > Never sleeping apps. " +
@@ -122,6 +151,7 @@ class MainActivity : Activity() {
         root.label("v${BuildConfig.VERSION_NAME} · offline · no network permissions")
 
         loadProfiles()
+        ProfileStore.addListener(profileListener)
         usbReceiver.register(this)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -146,6 +176,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        ProfileStore.removeListener(profileListener)
         runCatching { unregisterReceiver(usbReceiver) }
         super.onDestroy()
     }
@@ -179,23 +210,128 @@ class MainActivity : Activity() {
         sb.append("Accessibility service: ").append(if (GamepadAccessibilityService.isConnected) "on" else "off (needed for Bluetooth mode)")
         controllerText.text = sb.toString()
 
+        overlayText.text = when {
+            !OverlayService.canDraw(this) -> "Overlay permission: not allowed. Tap 'Allow' and switch PadMapper on."
+            OverlayService.running -> "Overlay permission: allowed. Floating controls are showing."
+            else -> "Overlay permission: allowed. Floating controls are off."
+        }
         mapperText.text = if (MapperForegroundService.running) "Running - ${MapperForegroundService.statusText}" else MapperForegroundService.statusText
         updateProfileInfo()
     }
 
     private fun loadProfiles() {
-        val names = store.list()
-        profileSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, names)
-        val sel = names.indexOf(prefs.getString("profile", "pubg.json")).coerceAtLeast(0)
-        if (names.isNotEmpty()) profileSpinner.setSelection(sel)
+        val infos = store.profiles()
+        profileInfos = infos
+        val labels = infos.map { if (it.error != null) "${it.displayName} (cannot be read)" else it.displayName }
+        profileSpinner.onItemSelectedListener = null
+        profileSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
+        val sel = infos.indexOfFirst { it.fileName == store.active }.coerceAtLeast(0)
+        if (infos.isNotEmpty()) profileSpinner.setSelection(sel, false)
         profileSpinner.onItemSelectedListener = SimpleSelect { pos ->
-            prefs.edit().putString("profile", names.getOrNull(pos)).apply()
+            infos.getOrNull(pos)?.let { store.active = it.fileName }
             updateProfileInfo()
         }
         updateProfileInfo()
     }
 
-    private fun selectedProfile(): String? = profileSpinner.selectedItem as? String
+    private fun selectedProfile(): String? = profileInfos.getOrNull(profileSpinner.selectedItemPosition)?.fileName
+
+    // ---------------------------------------------------------------- template manager
+
+    private fun askName(title: String, initial: String, onOk: (String) -> Unit) {
+        val input = EditText(this).apply {
+            setText(initial)
+            setSingleLine()
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            setSelection(text.length)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(input)
+            .setPositiveButton("OK") { _, _ ->
+                val n = input.text.toString()
+                val problem = ProfileStore.checkName(n)
+                if (problem != null) toast(problem) else onOk(n.trim())
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+
+    private fun afterCreate(r: Result<String>, verb: String) {
+        r.onSuccess { store.active = it; loadProfiles(); toast("$verb ${store.load(it).name}") }
+            .onFailure { toast("$verb failed: ${it.message}") }
+    }
+
+    private fun newLayout() {
+        // Start from a bundled default (assets/profiles) or an empty layout for this screen.
+        val bundled = store.bundledDefaults()
+        val bases = bundled.map { b -> runCatching { store.loadBundled(b).name }.getOrDefault(b) + " (default)" } + "Empty layout"
+        AlertDialog.Builder(this)
+            .setTitle("New layout based on…")
+            .setItems(bases.toTypedArray()) { _, which ->
+                val base: MappingConfig = if (which < bundled.size) store.loadBundled(bundled[which]) else {
+                    val size = android.graphics.Point()
+                    @Suppress("DEPRECATION")
+                    windowManager.defaultDisplay.getRealSize(size)
+                    ProfileStore.blank("Empty", size.x, size.y)
+                }
+                askName("Name the new layout", "My ${base.name}".take(ProfileStore.MAX_NAME_LENGTH)) { name ->
+                    afterCreate(store.create(name, base), "Created")
+                }
+            }
+            .show()
+    }
+
+    private fun duplicateLayout() {
+        val f = selectedProfile() ?: return
+        val current = profileInfos.firstOrNull { it.fileName == f }?.displayName ?: f
+        askName("Duplicate '$current' as", "$current copy".take(ProfileStore.MAX_NAME_LENGTH)) { name ->
+            afterCreate(store.duplicate(f, name), "Created")
+        }
+    }
+
+    private fun renameLayout() {
+        val f = selectedProfile() ?: return
+        val current = profileInfos.firstOrNull { it.fileName == f }?.displayName ?: f
+        askName("Rename '$current'", current) { name ->
+            store.rename(f, name)
+                .onSuccess { loadProfiles(); toast("Renamed to $name") }
+                .onFailure { toast("Rename failed: ${it.message}") }
+        }
+    }
+
+    private fun deleteLayout() {
+        val f = selectedProfile() ?: return
+        val current = profileInfos.firstOrNull { it.fileName == f }?.displayName ?: f
+        val bundled = f in store.bundledDefaults()
+        AlertDialog.Builder(this)
+            .setTitle("Delete '$current'?")
+            .setMessage(
+                if (bundled) "This is a bundled default. 'Reset defaults' brings it back."
+                else "This cannot be undone. Export it first if you want a copy.",
+            )
+            .setPositiveButton("Delete") { _, _ -> store.delete(f); loadProfiles() }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    // ---------------------------------------------------------------- overlay
+
+    private fun requestOverlayPermission() {
+        if (OverlayService.canDraw(this)) { toast("Already allowed"); return }
+        startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+    }
+
+    private fun showOverlay() {
+        if (!OverlayService.start(this)) {
+            toast("Allow 'Display over other apps' for PadMapper first")
+            requestOverlayPermission()
+            return
+        }
+        refresh()
+    }
 
     private fun updateProfileInfo() {
         val name = selectedProfile() ?: run { profileText.text = "No profiles"; return }
@@ -273,7 +409,7 @@ class MainActivity : Activity() {
         when (requestCode) {
             REQ_IMPORT -> store.import(uri)
                 .onSuccess {
-                    prefs.edit().putString("profile", it).apply()
+                    store.active = it
                     loadProfiles()
                     Toast.makeText(this, "Imported $it", Toast.LENGTH_SHORT).show()
                 }

@@ -18,6 +18,10 @@
          Android 14+ prerequisite for the connectedDevice foreground-service type. -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Phase 1.5: floating pill, gameplay markers and the drag-and-drop layout editor.
+         "Display over other apps"; granted by the user in Settings and checked at runtime with
+         Settings.canDrawOverlays() before the overlay service starts. Not a network permission. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
@@ -61,6 +65,16 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Maps a connected game controller to touch input while a game is in the foreground." />
+        </service>
+
+        <!-- Overlay windows (pill, markers, editor). Not exported: only this app can start it. -->
+        <service
+            android:name=".overlay.OverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Shows the user's controller-mapping overlay (floating controls and layout editor) on top of a game." />
         </service>
 
         <!-- EXCEPTION 2: accessibility service. Only the system can bind it, because it is guarded

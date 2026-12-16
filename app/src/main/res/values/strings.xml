@@ -5,4 +5,8 @@
     <string name="accessibility_description">Reads your game controller\'s buttons and sticks while a game is in front, so PadMapper can turn them into touches. It does not read screen content. Input is only intercepted while the mapper is running.</string>
     <string name="channel_name">Mapper running</string>
     <string name="stop">Stop</string>
+    <string name="overlay_channel_name">Overlay controls</string>
+    <string name="overlay_notification_title">PadMapper overlay</string>
+    <string name="overlay_notification_text">Floating controls are on. Tap to open PadMapper.</string>
+    <string name="overlay_close">Close overlay</string>
 </resources>
