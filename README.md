@@ -101,6 +101,52 @@ Holding a smart-cast button puts a finger on the skill icon. The right stick dra
 while aiming moves the finger to the cancel area, so the release cancels instead. While a skill is
 held, the right stick only aims the skill.
 
+## Overlay editor and layout templates (Phase 1.5)
+
+**Setup:** PadMapper → *4. Overlay editor* → **Allow 'Display over other apps'** (switch PadMapper on),
+then **Show floating controls**. The overlay only starts when `Settings.canDrawOverlays()` is true.
+
+**Floating pill.** Drag the round **PM** knob anywhere. When you let go it snaps to the nearest
+left or right edge, and it remembers where. Tap the knob to expand or collapse it.
+
+| Control | What it does |
+|---|---|
+| ✎ Edit layout / ✓ Done editing | Opens the full-screen editor over the game. Done saves and closes. |
+| 👁 Shown → Ghost → Hidden | Cycles the icons. Ghost is very faint. Hidden sets the view to `View.GONE`, so nothing is drawn over the HUD. Works in the editor and during play. |
+| ◐ | Opacity slider for *Shown*. It goes up to Android's touch-passthrough limit (80%, see below). |
+| ▤ Name ▾ | Quick-switches the active layout. A running mapper switches with it, without a restart. |
+| ✕ | Closes the overlay. |
+
+**Editor.**
+- **+ Button**, **+ Stick** or **+ Skill** drops an icon in the middle of the screen and puts it
+  into **Awaiting input…**. The next button, trigger, D-pad direction or stick you use binds it,
+  and the label updates.
+  - Stick icons: the left stick makes it the move stick and the right stick makes it the aim/camera
+    anchor. Using the other stick swaps the two.
+  - Inputs you are already holding when it starts waiting are ignored until you let go.
+- Drag icons to place them. Tap an icon to get Rebind, Pick… (choose from a list, no controller
+  needed), Hold/Tap, Reach −/+, a skill cancel point, and Delete.
+- Positions are saved in the layout's reference pixels (2340×1080 for the bundled layouts). They
+  are rounded and clamped to that size minus any *visible* system bars. In a full-screen game the
+  bars are hidden, so the whole panel is usable.
+- While the editor is open the mapper lifts every finger and injects nothing, so pressing buttons
+  to bind them never taps the game. If the mapper isn't running, the editor starts the selected
+  controller source in listen-only mode and gives it back when the mapper starts.
+- **Save**, **Save as…** (a new template), **Discard** (tap twice if there are unsaved changes),
+  **Done**, and **⇅** to move the toolbar between the top and bottom of the screen.
+
+**Touch passthrough.** Outside the editor the markers are a `FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE`
+window. Android 12+ also *drops* touches that pass through another app's overlay if it is more
+opaque than `InputManager.getMaximumObscuringOpacityForTouch()` (0.8). So the marker window's alpha
+is capped at that value, and both your fingers and the injected touches keep reaching the game.
+The pill is touchable only where it is drawn, and it is never focusable.
+
+**Templates.** All layouts are JSON files in `filesDir/profiles/`. The bundled `pubg.json` and
+`mlbb.json` are seeded from `assets/profiles/`. Under *3. Layout templates* you can do **New…**
+(from a bundled default or an empty layout for this screen), **Duplicate…**, **Rename…**,
+**Delete**, Import/Export, and Reset defaults. File names are derived from the layout name
+(`[a-z0-9_]` only). Saves are atomic (`AtomicFile`).
+
 ## Architecture
 
 ```
