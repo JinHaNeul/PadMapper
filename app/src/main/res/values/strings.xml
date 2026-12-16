@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PadMapper</string>
+    <string name="accessibility_label">PadMapper controller input</string>
+    <string name="accessibility_description">Reads your game controller\'s buttons and sticks while a game is in front, so PadMapper can turn them into touches. It does not read screen content. Input is only intercepted while the mapper is running.</string>
+    <string name="channel_name">Mapper running</string>
+    <string name="stop">Stop</string>
+</resources>

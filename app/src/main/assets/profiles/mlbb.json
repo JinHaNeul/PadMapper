@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "name": "Mobile Legends: Bang Bang",
+  "game": "com.mobile.legends",
+  "notes": "Approximate positions for MLBB's default HUD at 2340x1080 landscape. Hold L1/R1/L2 to put a finger on skill 1/2/3, aim with the right stick, release to cast. Press CIRCLE while aiming to drag to the cancel area instead. Verify positions with Developer options > Pointer location.",
+  "referenceWidth": 2340,
+  "referenceHeight": 1080,
+  "frameRateHz": 120,
+  "triggerThreshold": 0.35,
+  "leftStick": { "x": 330, "y": 800, "radius": 160, "deadzone": 0.12 },
+  "gyro": { "enabled": false },
+  "buttons": [
+    { "button": "R2", "x": 2080, "y": 900, "mode": "HOLD", "label": "Basic attack" },
+    { "button": "CROSS", "x": 1650, "y": 960, "mode": "TAP", "label": "Battle spell" },
+    { "button": "SQUARE", "x": 1250, "y": 990, "mode": "TAP", "label": "Recall" },
+    { "button": "TRIANGLE", "x": 1440, "y": 990, "mode": "TAP", "label": "Regen" },
+    { "button": "DPAD_UP", "x": 2240, "y": 700, "mode": "TAP", "label": "Turret / lord target" },
+    { "button": "DPAD_DOWN", "x": 1940, "y": 1020, "mode": "TAP", "label": "Minion target" },
+    { "button": "OPTIONS", "x": 120, "y": 120, "mode": "TAP", "label": "Map" }
+  ],
+  "smartCast": [
+    { "button": "L1", "x": 1790, "y": 930, "radius": 230, "deadzone": 0.2, "cancelButton": "CIRCLE", "cancelX": 1930, "cancelY": 230, "label": "Skill 1" },
+    { "button": "R1", "x": 1880, "y": 760, "radius": 230, "deadzone": 0.2, "cancelButton": "CIRCLE", "cancelX": 1930, "cancelY": 230, "label": "Skill 2" },
+    { "button": "L2", "x": 2060, "y": 650, "radius": 230, "deadzone": 0.2, "cancelButton": "CIRCLE", "cancelX": 1930, "cancelY": 230, "label": "Ultimate" }
+  ]
+}
