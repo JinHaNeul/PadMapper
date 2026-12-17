@@ -6,6 +6,8 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
 import android.util.AtomicFile
+import dev.padmapper.display.ScreenMetrics
+import dev.padmapper.display.ScreenSize
 import dev.padmapper.util.DiagLog
 import java.io.File
 
@@ -18,6 +20,11 @@ import java.io.File
  *   ([AtomicFile]), so a crash mid-save cannot leave a half-written layout behind.
  * - Import/export go through the Storage Access Framework, so no storage permission is needed.
  * - The active template is remembered in the private "settings" preferences.
+ *
+ * - Files hold normalized [LayoutTemplate]s (schema 2, coordinates 0.0-1.0). [load] resolves one
+ *   to pixels for the current screen ([ScreenMetrics]) and [save] normalizes the editor's pixel
+ *   layout back. Old schema 1 (pixel) files are migrated in place by [installDefaults] and are
+ *   still accepted by [load] and [import].
  *
  * Every change is announced to [addListener] listeners on the main thread, so the activity, the
  * floating pill, the marker overlay and the running mapper all stay in step.
@@ -105,10 +112,14 @@ class ProfileStore(context: Context) {
     fun bundledDefaults(): List<String> =
         (context.assets.list("profiles") ?: emptyArray()).filter { it.endsWith(".json") }.sorted()
 
-    fun loadBundled(fileName: String): MappingConfig {
+    fun loadBundledTemplate(fileName: String): LayoutTemplate {
         require(fileName in bundledDefaults()) { "no bundled profile $fileName" }
-        return context.assets.open("profiles/$fileName").use { MappingConfig.parse(it.readBytes().toString(Charsets.UTF_8)) }
+        return context.assets.open("profiles/$fileName").use { LayoutCodec.decode(it.readBytes().toString(Charsets.UTF_8)).template }
     }
+
+    /** A bundled default resolved to pixels for [screen] (the current display by default). */
+    fun loadBundled(fileName: String, screen: ScreenSize = screen()): MappingConfig =
+        CoordinateMapper.toPixels(loadBundledTemplate(fileName), screen).config
 
     fun installDefaults(overwrite: Boolean = false) {
         var changed = false
@@ -118,8 +129,26 @@ class ProfileStore(context: Context) {
             context.assets.open("profiles/$n").use { input -> writeAtomic(f, input.readBytes()) }
             changed = true
         }
+        migrateLegacy()
         if (changed) emit(Event.ListChanged)
     }
+
+    /** Rewrite schema 1 (pixel) files as normalized schema 2, once. Unreadable files are left alone. */
+    private fun migrateLegacy() {
+        for (n in list()) {
+            val f = File(dir, n)
+            runCatching {
+                val d = LayoutCodec.decode(AtomicFile(f).readFully().toString(Charsets.UTF_8))
+                if (d.migrated) {
+                    writeAtomic(f, LayoutCodec.encode(d.template).toByteArray(Charsets.UTF_8))
+                    DiagLog.i("Migrated layout $n from schema ${d.sourceSchema} (pixels) to normalized schema ${LayoutTemplate.CURRENT_SCHEMA}")
+                }
+            }.onFailure { DiagLog.w("Cannot migrate layout $n: ${it.message}") }
+        }
+    }
+
+    /** Current landscape display size (WindowMetrics), read fresh each time. */
+    fun screen(): ScreenSize = ScreenMetrics.current(context)
 
     // ---------------------------------------------------------------- listing / active
 
@@ -128,7 +157,7 @@ class ProfileStore(context: Context) {
 
     fun profiles(): List<ProfileInfo> = list().map { file ->
         try {
-            val c = load(file)
+            val c = loadTemplate(file)
             ProfileInfo(file, c.name.ifBlank { file.removeSuffix(".json") }, c.game)
         } catch (t: Throwable) {
             ProfileInfo(file, file.removeSuffix(".json"), "", t.message ?: "unreadable")
@@ -150,37 +179,60 @@ class ProfileStore(context: Context) {
             emit(Event.ActiveChanged(v))
         }
 
-    fun load(fileName: String): MappingConfig {
+    /** The stored, normalized template (schema 1 files are migrated in memory). */
+    fun loadTemplate(fileName: String): LayoutTemplate {
         val f = File(dir, sanitize(fileName))
-        return MappingConfig.parse(AtomicFile(f).readFully().toString(Charsets.UTF_8))
+        return LayoutCodec.decode(AtomicFile(f).readFully().toString(Charsets.UTF_8)).template
     }
+
+    /** The template resolved to pixels for [screen], with any aspect-ratio warnings. */
+    fun resolve(fileName: String, screen: ScreenSize = screen()): CoordinateMapper.Resolved =
+        CoordinateMapper.toPixels(loadTemplate(fileName), screen)
+
+    /** The template in pixels for [screen] (the current display by default). */
+    fun load(fileName: String, screen: ScreenSize = screen()): MappingConfig = resolve(fileName, screen).config
 
     // ---------------------------------------------------------------- create / save / rename / delete
 
-    /** Save [cfg] over [fileName]. Fails (and writes nothing) if the layout has errors. */
+    /**
+     * Save a pixel layout (from the editor) over [fileName]. Its coordinates are converted to
+     * normalized 0.0-1.0 using its own pixel space (referenceWidth x referenceHeight).
+     * Fails (and writes nothing) if the layout has errors.
+     */
     fun save(fileName: String, cfg: MappingConfig): Result<Unit> = runCatching {
         val errors = cfg.validate().filter { it.startsWith("error") }
         require(errors.isEmpty()) { errors.joinToString("; ") }
+        saveTemplate(fileName, CoordinateMapper.toNormalized(cfg)).getOrThrow()
+    }
+
+    /** Save a normalized template over [fileName]. */
+    fun saveTemplate(fileName: String, t: LayoutTemplate): Result<Unit> = runCatching {
+        val errors = t.validate().filter { it.startsWith("error") }
+        require(errors.isEmpty()) { errors.joinToString("; ") }
         val f = File(dir, sanitize(fileName))
-        writeAtomic(f, cfg.toJson().toByteArray(Charsets.UTF_8))
-        DiagLog.i("Saved layout '${cfg.name}' as ${f.name}")
+        writeAtomic(f, LayoutCodec.encode(t).toByteArray(Charsets.UTF_8))
+        DiagLog.i("Saved layout '${t.name}' as ${f.name}")
         emit(Event.Saved(f.name))
     }
 
+    /** New template named [displayName], starting from the pixel layout [base]. Returns the new file name. */
+    fun create(displayName: String, base: MappingConfig): Result<String> =
+        runCatching { CoordinateMapper.toNormalized(base) }.mapCatching { createTemplate(displayName, it).getOrThrow() }
+
     /** New template named [displayName], starting from [base]. Returns the new file name. */
-    fun create(displayName: String, base: MappingConfig): Result<String> = runCatching {
+    fun createTemplate(displayName: String, base: LayoutTemplate): Result<String> = runCatching {
         val name = displayName.trim()
         checkName(name)?.let { error(it) }
         check(list().size < MAX_PROFILES) { "You already have $MAX_PROFILES layouts; delete one first" }
         require(profiles().none { it.displayName.equals(name, ignoreCase = true) }) { "A layout called '$name' already exists" }
         val file = uniqueFileName(slugFor(name))
-        save(file, base.copy(name = name)).getOrThrow()
+        saveTemplate(file, base.copy(name = name)).getOrThrow()
         emit(Event.ListChanged)
         file
     }
 
     fun duplicate(fileName: String, newDisplayName: String): Result<String> =
-        runCatching { load(fileName) }.mapCatching { create(newDisplayName, it).getOrThrow() }
+        runCatching { loadTemplate(fileName) }.mapCatching { createTemplate(newDisplayName, it).getOrThrow() }
 
     /** Rename the template (its `name` and its file name). Returns the new file name. */
     fun rename(fileName: String, newDisplayName: String): Result<String> = runCatching {
@@ -190,10 +242,10 @@ class ProfileStore(context: Context) {
         require(profiles().none { it.fileName != old && it.displayName.equals(name, ignoreCase = true) }) {
             "A layout called '$name' already exists"
         }
-        val cfg = load(old).copy(name = name)
+        val t = loadTemplate(old).copy(name = name)
         val wanted = slugFor(name) + ".json"
         val target = if (wanted == old) old else uniqueFileName(slugFor(name))
-        save(target, cfg).getOrThrow()
+        saveTemplate(target, t).getOrThrow()
         if (target != old) {
             File(dir, old).delete()
             if (prefs.getString(KEY_ACTIVE, null) == old) prefs.edit().putString(KEY_ACTIVE, target).apply()
@@ -227,14 +279,21 @@ class ProfileStore(context: Context) {
             buf
         } ?: error("cannot open the selected file")
         val text = bytes.toString(Charsets.UTF_8)
-        val cfg = MappingConfig.parse(text) // throws with a readable message on bad JSON
-        val errors = cfg.validate().filter { it.startsWith("error") }
+        // Throws with a readable message on bad JSON. Schema 1 (pixel) files are converted.
+        val decoded = LayoutCodec.decode(text)
+        val t = decoded.template
+        if (decoded.migrated) {
+            // Also run the old pixel checks, so a broken schema 1 file is reported in its own units.
+            val legacy = MappingConfig.parse(text).validate().filter { it.startsWith("error") }
+            require(legacy.isEmpty()) { legacy.joinToString("; ") }
+        }
+        val errors = t.validate().filter { it.startsWith("error") }
         require(errors.isEmpty()) { errors.joinToString("; ") }
         check(list().size < MAX_PROFILES) { "You already have $MAX_PROFILES layouts; delete one first" }
         var name = sanitize(display)
         if (!name.endsWith(".json")) name += ".json"
-        writeAtomic(File(dir, name), bytes)
-        DiagLog.i("Imported profile '${cfg.name}' as $name")
+        writeAtomic(File(dir, name), LayoutCodec.encode(t).toByteArray(Charsets.UTF_8))
+        DiagLog.i("Imported profile '${t.name}' as $name" + if (decoded.migrated) " (converted from pixels to normalized)" else "")
         emit(Event.Saved(name))
         emit(Event.ListChanged)
         name

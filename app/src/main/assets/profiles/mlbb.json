@@ -1,26 +1,26 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "name": "Mobile Legends: Bang Bang",
   "game": "com.mobile.legends",
-  "notes": "Approximate positions for MLBB's default HUD at 2340x1080 landscape. Hold L1/R1/L2 to put a finger on skill 1/2/3, aim with the right stick, release to cast. Press CIRCLE while aiming to drag to the cancel area instead. Verify positions with Developer options > Pointer location.",
-  "referenceWidth": 2340,
-  "referenceHeight": 1080,
+  "notes": "Approximate positions for MLBB's default HUD (normalized: x = fraction of width, y = fraction of height, sizes = fraction of height; made on 2340x1080). Hold L1/R1/L2 to put a finger on skill 1/2/3, aim with the right stick, release to cast. Press CIRCLE while aiming to drag to the cancel area instead. Verify positions with Developer options > Pointer location.",
+  "authoredWidth": 2340,
+  "authoredHeight": 1080,
   "frameRateHz": 120,
   "triggerThreshold": 0.35,
-  "leftStick": { "x": 330, "y": 800, "radius": 160, "deadzone": 0.12 },
+  "leftStick": { "x": 0.14103, "y": 0.74074, "radius": 0.14815, "deadzone": 0.12 },
   "gyro": { "enabled": false },
   "buttons": [
-    { "button": "R2", "x": 2080, "y": 900, "mode": "HOLD", "label": "Basic attack" },
-    { "button": "CROSS", "x": 1650, "y": 960, "mode": "TAP", "label": "Battle spell" },
-    { "button": "SQUARE", "x": 1250, "y": 990, "mode": "TAP", "label": "Recall" },
-    { "button": "TRIANGLE", "x": 1440, "y": 990, "mode": "TAP", "label": "Regen" },
-    { "button": "DPAD_UP", "x": 2240, "y": 700, "mode": "TAP", "label": "Turret / lord target" },
-    { "button": "DPAD_DOWN", "x": 1940, "y": 1020, "mode": "TAP", "label": "Minion target" },
-    { "button": "OPTIONS", "x": 120, "y": 120, "mode": "TAP", "label": "Map" }
+    { "button": "R2", "x": 0.88889, "y": 0.83333, "mode": "HOLD", "label": "Basic attack" },
+    { "button": "CROSS", "x": 0.70513, "y": 0.88889, "mode": "TAP", "label": "Battle spell" },
+    { "button": "SQUARE", "x": 0.53419, "y": 0.91667, "mode": "TAP", "label": "Recall" },
+    { "button": "TRIANGLE", "x": 0.61538, "y": 0.91667, "mode": "TAP", "label": "Regen" },
+    { "button": "DPAD_UP", "x": 0.95726, "y": 0.64815, "mode": "TAP", "label": "Turret / lord target" },
+    { "button": "DPAD_DOWN", "x": 0.82906, "y": 0.94444, "mode": "TAP", "label": "Minion target" },
+    { "button": "OPTIONS", "x": 0.05128, "y": 0.11111, "mode": "TAP", "label": "Map" }
   ],
   "smartCast": [
-    { "button": "L1", "x": 1790, "y": 930, "radius": 230, "deadzone": 0.2, "cancelButton": "CIRCLE", "cancelX": 1930, "cancelY": 230, "label": "Skill 1" },
-    { "button": "R1", "x": 1880, "y": 760, "radius": 230, "deadzone": 0.2, "cancelButton": "CIRCLE", "cancelX": 1930, "cancelY": 230, "label": "Skill 2" },
-    { "button": "L2", "x": 2060, "y": 650, "radius": 230, "deadzone": 0.2, "cancelButton": "CIRCLE", "cancelX": 1930, "cancelY": 230, "label": "Ultimate" }
+    { "button": "L1", "x": 0.76496, "y": 0.86111, "radius": 0.21296, "deadzone": 0.2, "cancelButton": "CIRCLE", "cancelX": 0.82479, "cancelY": 0.21296, "label": "Skill 1" },
+    { "button": "R1", "x": 0.80342, "y": 0.7037, "radius": 0.21296, "deadzone": 0.2, "cancelButton": "CIRCLE", "cancelX": 0.82479, "cancelY": 0.21296, "label": "Skill 2" },
+    { "button": "L2", "x": 0.88034, "y": 0.60185, "radius": 0.21296, "deadzone": 0.2, "cancelButton": "CIRCLE", "cancelX": 0.82479, "cancelY": 0.21296, "label": "Ultimate" }
   ]
 }

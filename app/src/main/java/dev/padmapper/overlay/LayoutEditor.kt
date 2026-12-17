@@ -1,9 +1,11 @@
 package dev.padmapper.overlay
 
+import dev.padmapper.display.ScreenSize
 import dev.padmapper.input.Button
 import dev.padmapper.inject.PointerState
 import dev.padmapper.mapping.ButtonMapping
 import dev.padmapper.mapping.CameraZone
+import dev.padmapper.mapping.CoordinateMapper
 import dev.padmapper.mapping.MappingConfig
 import dev.padmapper.mapping.SmartCastMapping
 import dev.padmapper.mapping.StickZone
@@ -48,8 +50,11 @@ data class Bounds(val left: Float, val top: Float, val right: Float, val bottom:
 
 /**
  * Editable layout. All edits are immutable copies of [MappingConfig], so the result is always a
- * valid, serialisable profile. Coordinates are rounded to whole reference pixels and clamped to
- * [bounds] (the reference size, minus any visible system bars).
+ * valid, serialisable profile. The editor works in the PIXELS of the current screen
+ * (config.referenceWidth x referenceHeight = the live display size); coordinates are rounded to
+ * whole pixels and clamped to [bounds] (the screen minus any visible system bars). Saving
+ * converts them back to normalized 0.0-1.0 ([CoordinateMapper.toNormalized]); [resize] follows a
+ * resolution change without losing edits.
  *
  * Pure Kotlin (no Android APIs), so it is unit-tested.
  */
@@ -64,6 +69,23 @@ class LayoutEditor(initial: MappingConfig) {
     var bounds = Bounds(0f, 0f, initial.referenceWidth.toFloat(), initial.referenceHeight.toFloat())
 
     fun markSaved() { dirty = false }
+
+    /** The screen this layout's pixels are for. */
+    val screen: ScreenSize get() = ScreenSize.landscape(config.referenceWidth, config.referenceHeight)
+
+    /**
+     * Move the layout to a new screen size (resolution switch, e.g. FHD+ -> WQHD+), keeping every
+     * icon at the same normalized position. Does not change [dirty]. Returns true if it changed.
+     */
+    fun resize(to: ScreenSize): Boolean {
+        if (!to.isValid || to == screen) return false
+        val old = screen
+        config = CoordinateMapper.rescale(config, to)
+        val sx = to.width.toFloat() / old.width
+        val sy = to.height.toFloat() / old.height
+        bounds = Bounds(bounds.left * sx, bounds.top * sy, bounds.right * sx, bounds.bottom * sy)
+        return true
+    }
 
     fun replace(cfg: MappingConfig) {
         config = cfg

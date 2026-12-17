@@ -22,13 +22,13 @@ import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import dev.padmapper.BuildConfig
+import dev.padmapper.display.ScreenMetrics
 import dev.padmapper.input.ControllerManager
 import dev.padmapper.input.Ds4HidSource
 import dev.padmapper.input.Ds4SensorSource
 import dev.padmapper.input.GamepadAccessibilityService
 import dev.padmapper.input.UsbPermissionReceiver
 import dev.padmapper.inject.InjectorClient
-import dev.padmapper.mapping.DisplayScaler
 import dev.padmapper.mapping.MappingConfig
 import dev.padmapper.mapping.ProfileStore
 import dev.padmapper.overlay.OverlayService
@@ -271,11 +271,9 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("New layout based on…")
             .setItems(bases.toTypedArray()) { _, which ->
-                val base: MappingConfig = if (which < bundled.size) store.loadBundled(bundled[which]) else {
-                    val size = android.graphics.Point()
-                    @Suppress("DEPRECATION")
-                    windowManager.defaultDisplay.getRealSize(size)
-                    ProfileStore.blank("Empty", size.x, size.y)
+                val screen = ScreenMetrics.current(this)
+                val base: MappingConfig = if (which < bundled.size) store.loadBundled(bundled[which], screen) else {
+                    ProfileStore.blank("Empty", screen.width, screen.height)
                 }
                 askName("Name the new layout", "My ${base.name}".take(ProfileStore.MAX_NAME_LENGTH)) { name ->
                     afterCreate(store.create(name, base), "Created")
@@ -336,13 +334,12 @@ class MainActivity : Activity() {
     private fun updateProfileInfo() {
         val name = selectedProfile() ?: run { profileText.text = "No profiles"; return }
         profileText.text = try {
-            val cfg = store.load(name)
-            val size = android.graphics.Point()
-            @Suppress("DEPRECATION")
-            windowManager.defaultDisplay.getRealSize(size)
-            val scale = DisplayScaler.scale(cfg, size.x, size.y)
-            (listOf("${cfg.name} (${cfg.game}) · reference ${cfg.referenceWidth}x${cfg.referenceHeight}") +
-                scale.messages + cfg.validate()).joinToString("\n")
+            val template = store.loadTemplate(name)
+            val snap = ScreenMetrics.read(this)
+            val resolved = store.resolve(name, snap.landscape)
+            (listOf("${template.name} (${template.game}) · normalized layout (schema ${template.schemaVersion})", "Screen: $snap") +
+                resolved.messages + template.validate() + resolved.config.validate().filter { it.startsWith("error") })
+                .joinToString("\n")
         } catch (t: Throwable) {
             "Cannot load $name: ${t.message}"
         }

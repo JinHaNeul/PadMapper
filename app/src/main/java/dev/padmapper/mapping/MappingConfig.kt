@@ -5,11 +5,13 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /**
- * A touch-mapping profile (assets/profiles/NAME.json, copied to filesDir/profiles/).
+ * A touch layout in PIXELS for one concrete landscape screen of [referenceWidth] x [referenceHeight].
+ * This is what the injector ([ZoneMapper]) and the overlay editor work with.
  *
- * All coordinates are pixels in LANDSCAPE orientation on a screen of
- * [referenceWidth] x [referenceHeight]. At runtime they are scaled to the real display size
- * (see [DisplayScaler]), so a profile made at 2340x1080 (FHD+) also works at 3120x1440 (QHD+).
+ * Since schema 2 layouts are stored NORMALIZED (0.0-1.0) as [LayoutTemplate]; a MappingConfig is
+ * made from one for the current display with [CoordinateMapper.toPixels] and turned back with
+ * [CoordinateMapper.toNormalized] when saved. [parse] only reads old schema 1 (pixel) files, which
+ * [LayoutCodec] migrates.
  */
 @Serializable
 data class MappingConfig(
@@ -95,7 +97,7 @@ data class CameraZone(
     val x: Float,
     val y: Float,
     val ratchetRadius: Float = 300f,
-    /** Drag speed at full right-stick deflection, px per second (reference resolution). */
+    /** Drag speed at full right-stick deflection: px/s here, screen heights/s in a [LayoutTemplate]. */
     val stickSpeed: Float = 1400f,
     val stickDeadzone: Float = 0.12f,
     /** Response curve exponent for the right stick (1 = linear). */
@@ -118,7 +120,7 @@ data class GyroConfig(
     val alwaysOn: Boolean = true,
     /** Optional button that flips [alwaysOn] at runtime. */
     val toggleButton: Button? = null,
-    /** Pixels of camera-finger travel per degree of rotation (reference resolution). */
+    /** Camera-finger travel per degree of rotation: px here, screen heights in a [LayoutTemplate]. */
     val hipSensitivity: Float = 10f,
     val adsSensitivity: Float = 5f,
     val adsButton: Button? = Button.L2,

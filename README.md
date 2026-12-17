@@ -53,12 +53,18 @@ on first run. Edit them on a computer (or export one with **Export…**), then b
 permission. Imported files are size-capped, parsed strictly (unknown keys are errors, so typos
 show up) and validated before they are saved.
 
-**Resolution:** every profile stores `referenceWidth`/`referenceHeight` in landscape pixels, and
-all coordinates use that space. At start, and whenever the display size changes (One UI
-FHD+ ↔ QHD+ switch, rotation), coordinates are scaled to the logical display size. The scale is
-per axis for positions and the geometric mean for radii, speeds and gyro sensitivity. If the
-aspect ratio differs by more than 1%, a warning is logged. 2340×1080 → 3120×1440 has the same
-aspect ratio, so it scales cleanly by ×1.333.
+**Resolution (schema 2, normalized):** layouts store every coordinate as a fraction of the
+landscape screen, so one file works on any phone and any One UI resolution:
+`x`/`cancelX` = fraction of the width, `y`/`cancelY` = fraction of the height (0.0–1.0), and
+`radius`, `ratchetRadius`, `camera.stickSpeed` (per second) and the gyro sensitivities (per degree)
+= fractions of the screen height. The screen size is read at runtime with
+`WindowManager.getMaximumWindowMetrics()` (no deprecated `getRealMetrics()`), and the layout is
+converted to pixels when the mapper starts and again whenever the display changes (One UI
+FHD+ ↔ WQHD+ switch, a game forcing landscape, a fold). The editor converts back to 0.0–1.0 on
+save. `authoredWidth`/`authoredHeight` only record where a layout was made: if the current
+screen's aspect ratio differs by 1% or more, a warning is shown, because games may move HUD
+buttons on wider screens. Old schema 1 files (pixels + `referenceWidth`/`referenceHeight`) are
+converted automatically on first run and on import.
 
 **The bundled coordinates are approximate.** To find the real button centres, turn on Developer
 options → *Pointer location*, open the game, touch each control and note X/Y.
@@ -126,8 +132,9 @@ left or right edge, and it remembers where. Tap the knob to expand or collapse i
   - Inputs you are already holding when it starts waiting are ignored until you let go.
 - Drag icons to place them. Tap an icon to get Rebind, Pick… (choose from a list, no controller
   needed), Hold/Tap, Reach −/+, a skill cancel point, and Delete.
-- Positions are saved in the layout's reference pixels (2340×1080 for the bundled layouts). They
-  are rounded and clamped to that size minus any *visible* system bars. In a full-screen game the
+- You edit in the live screen's pixels; positions are saved normalized (0.0–1.0). They are
+  rounded and clamped to the screen minus any *visible* system bars. Switching resolution while
+  the editor is open keeps every icon in the same relative place and keeps unsaved edits. In a full-screen game the
   bars are hidden, so the whole panel is usable.
 - While the editor is open the mapper lifts every finger and injects nothing, so pressing buttons
   to bind them never taps the game. If the mapper isn't running, the editor starts the selected

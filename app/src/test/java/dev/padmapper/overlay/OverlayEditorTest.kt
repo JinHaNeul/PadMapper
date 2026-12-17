@@ -1,7 +1,10 @@
 package dev.padmapper.overlay
 
+import dev.padmapper.display.ScreenSize
 import dev.padmapper.input.Button
 import dev.padmapper.input.ControllerState
+import dev.padmapper.mapping.CoordinateMapper
+import dev.padmapper.mapping.LayoutCodec
 import dev.padmapper.mapping.MappingConfig
 import dev.padmapper.mapping.ProfileStore
 import dev.padmapper.mapping.TapMode
@@ -17,7 +20,8 @@ class OverlayEditorTest {
 
     private fun profile(name: String): MappingConfig {
         val f = listOf(File("src/main/assets/profiles/$name"), File("app/src/main/assets/profiles/$name")).first { it.exists() }
-        return MappingConfig.parse(f.readText())
+        // Templates are normalized; the editor works in the pixels of the screen (here FHD+).
+        return CoordinateMapper.toPixels(LayoutCodec.decode(f.readText()).template, ScreenSize(2340, 1080)).config
     }
 
     private fun state(block: ControllerState.() -> Unit = {}) = ControllerState().apply(block)
@@ -131,6 +135,28 @@ class OverlayEditorTest {
         assertTrue(e.config.validate().none { it.startsWith("error") })
         // Round trip through JSON, as saved to filesDir.
         assertEquals(e.config, MappingConfig.parse(e.config.toJson()))
+    }
+
+    @Test
+    fun editorSavesNormalizedAndFollowsResolutionChange() {
+        val e = LayoutEditor(profile("pubg.json"))
+        val ref = IconRef(IconKind.BUTTON, 0)
+        e.move(ref, 1170f, 540f) // centre of FHD+
+        // Save path: pixels -> 0.0-1.0
+        val t = CoordinateMapper.toNormalized(e.config)
+        assertEquals(0.5f, t.buttons[0].x, 1e-5f)
+        assertEquals(0.5f, t.buttons[0].y, 1e-5f)
+        assertEquals(2340, t.authoredWidth)
+        // FHD+ -> WQHD+ while editing: same relative place, unsaved edits kept.
+        assertTrue(e.resize(ScreenSize(3120, 1440)))
+        assertTrue(e.dirty)
+        assertEquals(1560f, e.config.buttons[0].x, 0.01f)
+        assertEquals(720f, e.config.buttons[0].y, 0.01f)
+        assertEquals(3120f, e.bounds.right, 0.01f)
+        assertFalse(e.resize(ScreenSize(3120, 1440)))
+        // Saved text decodes to the same template.
+        val again = LayoutCodec.decode(LayoutCodec.encode(CoordinateMapper.toNormalized(e.config))).template
+        assertEquals(0.5f, again.buttons[0].x, 1e-5f)
     }
 
     @Test

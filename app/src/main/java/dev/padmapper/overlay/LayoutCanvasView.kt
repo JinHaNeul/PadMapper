@@ -18,9 +18,10 @@ import kotlin.math.hypot
  *  - by [MarkerLayer] as passive "reference markers" during gameplay (never touchable);
  *  - by [EditorOverlay] as the drag-and-drop surface ([interactive] = true).
  *
- * Icons are stored in the profile's reference coordinates (e.g. 2340x1080 landscape). They are
- * mapped to this view with the same per-axis scale the mapper uses ([dev.padmapper.mapping.DisplayScaler]),
- * so what you see is exactly where the injected finger lands.
+ * Icons come in the pixel space of the layout they were resolved for (normally the live display
+ * size, from the normalized template via [dev.padmapper.mapping.CoordinateMapper]). They are
+ * mapped to this view with a per-axis scale (1:1 when the sizes match), so what you see is exactly
+ * where the injected finger lands.
  */
 @SuppressLint("ViewConstructor")
 class LayoutCanvasView(

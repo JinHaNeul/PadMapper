@@ -20,6 +20,7 @@ import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
+import dev.padmapper.display.ScreenSize
 import dev.padmapper.input.Button
 import dev.padmapper.input.ControllerState
 import dev.padmapper.mapping.ProfileStore
@@ -64,7 +65,11 @@ class EditorOverlay(
     private fun dp(v: Int) = (v * d).roundToInt()
     private val main = Handler(Looper.getMainLooper())
 
-    private val editor = LayoutEditor(store.load(fileName0))
+    /** Live landscape display size: the editor's pixel space, re-read on every geometry change. */
+    private fun screen(): ScreenSize = displaySize().let { (w, h) -> ScreenSize.landscape(w, h) }
+
+    // The stored template is normalized (0.0-1.0); edit it in this screen's pixels.
+    private val editor = LayoutEditor(store.load(fileName0, screen()))
     private val detector = BindDetector()
     private val snapshot = ControllerState()
 
@@ -146,6 +151,12 @@ class EditorOverlay(
     }
 
     fun relayout() {
+        // Resolution switch while editing (e.g. FHD+ -> WQHD+): keep icons at the same relative
+        // place and keep unsaved edits. A plain rotation keeps the same landscape size.
+        if (editor.resize(screen())) {
+            canvas.setReferenceSize(editor.config.referenceWidth, editor.config.referenceHeight)
+            DiagLog.i("Editor: screen is now ${editor.screen}; layout rescaled")
+        }
         canvas.requestLayout()
         root.post { updateBounds(); refreshIcons() }
     }
@@ -216,7 +227,7 @@ class EditorOverlay(
         val c = editor.config
         val (dw, dh) = displaySize()
         val base = if (dw < dh) "Rotate to landscape (open the game first) to place icons"
-        else "${c.name}${if (editor.dirty) " • unsaved" else ""} · ${c.referenceWidth}x${c.referenceHeight} · tap an icon for options, drag to move"
+        else "${c.name}${if (editor.dirty) " • unsaved" else ""} · ${c.referenceWidth}x${c.referenceHeight} (saved as 0-1) · tap an icon for options, drag to move"
         status.text = if (extra != null) "$extra\n$base" else base
     }
 
@@ -459,7 +470,7 @@ class EditorOverlay(
             store.create(name, editor.config)
                 .onSuccess { f ->
                     fileName = f
-                    editor.replace(store.load(f))
+                    editor.replace(store.load(f, screen()))
                     store.active = f
                     detail.visibility = View.GONE
                     refreshIcons()

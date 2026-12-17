@@ -18,6 +18,7 @@ import android.view.Display
 import android.view.WindowManager
 import android.widget.Toast
 import dev.padmapper.R
+import dev.padmapper.display.ScreenSize
 import dev.padmapper.input.ControllerManager
 import dev.padmapper.input.ControllerState
 import dev.padmapper.mapping.MappingConfig
@@ -160,8 +161,13 @@ class OverlayService : Service() {
         onDisplayGeometryChanged()
     }
 
+    /** Landscape size the markers were last resolved for. */
+    private var markerScreen: ScreenSize? = null
+
     private fun onDisplayGeometryChanged() {
         pill?.reposition()
+        // Normalized layouts are re-resolved to pixels when the resolution changes (FHD+ <-> WQHD+).
+        if (screen() != markerScreen) reloadMarkers()
         markers?.relayout()
         editor?.relayout()
     }
@@ -171,6 +177,8 @@ class OverlayService : Service() {
         val b = wm.maximumWindowMetrics.bounds
         return b.width() to b.height()
     }
+
+    private fun screen(): ScreenSize = displaySize().let { (w, h) -> ScreenSize.landscape(w, h) }
 
     private fun buildNotification(): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
@@ -189,7 +197,7 @@ class OverlayService : Service() {
 
     // ------------------------------------------------------------------ state
 
-    private fun activeConfig(): MappingConfig? = runCatching { store.load(store.active) }
+    private fun activeConfig(): MappingConfig? = runCatching { store.load(store.active, screen().also { markerScreen = it }) }
         .onFailure { DiagLog.w("Overlay: cannot load layout ${store.active}: ${it.message}") }
         .getOrNull()
 

@@ -10,21 +10,20 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
-import android.graphics.Point
-import android.hardware.display.DisplayManager
 import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.view.Display
 import dev.padmapper.R
+import dev.padmapper.display.ScreenMonitor
 import dev.padmapper.input.ControllerManager
 import dev.padmapper.input.ControllerStateHolder
 import dev.padmapper.input.Ds4HidSource
 import dev.padmapper.inject.InjectorClient
-import dev.padmapper.mapping.DisplayScaler
+import dev.padmapper.mapping.CoordinateMapper
 import dev.padmapper.mapping.GyroProcessor
+import dev.padmapper.mapping.LayoutTemplate
 import dev.padmapper.mapping.MappingConfig
 import dev.padmapper.mapping.ProfileStore
 import dev.padmapper.ui.MainActivity
@@ -91,8 +90,9 @@ class MapperForegroundService : Service() {
 
     private lateinit var controllers: ControllerManager
     private val gyro = GyroProcessor()
-    private var baseConfig: MappingConfig? = null
-    private var displayListener: DisplayManager.DisplayListener? = null
+    /** The running layout as stored: normalized 0.0-1.0, resolved to pixels for the live screen. */
+    private var baseTemplate: LayoutTemplate? = null
+    private var screenMonitor: ScreenMonitor? = null
     private val main = Handler(Looper.getMainLooper())
 
     /** Follow layout edits and the quick-switcher while running. Called on the main thread. */
@@ -206,22 +206,26 @@ class MapperForegroundService : Service() {
         InjectorClient.init()
         InjectorClient.refresh()
 
-        val cfg = try {
-            ProfileStore(this).load(profileName)
+        val template = try {
+            ProfileStore(this).loadTemplate(profileName)
         } catch (t: Throwable) {
             DiagLog.e("Cannot load profile $profileName", t)
             updateStatus("Profile error - see Diagnostics")
             return
         }
-        val problems = cfg.validate()
+        val problems = template.validate()
         problems.forEach { if (it.startsWith("error")) DiagLog.e("Profile: $it") else DiagLog.w("Profile: $it") }
         if (problems.any { it.startsWith("error") }) {
             updateStatus("Profile invalid - see Diagnostics")
             return
         }
-        baseConfig = cfg
+        // Read the display now and follow rotation / resolution changes while running.
+        val monitor = ScreenMonitor(this).start()
+        monitor.addListener { onScreenChanged() }
+        screenMonitor = monitor
+        baseTemplate = template
         profileFile = profileName
-        val scaled = scaleToDisplay(cfg)
+        val scaled = toPixels(template)
 
         // The overlay editor may be listening to the controller; take the input over from it.
         dev.padmapper.overlay.OverlayService.releaseListenOnlyInput()
@@ -235,72 +239,56 @@ class MapperForegroundService : Service() {
         e.start(scaled)
         engine = e
         running = true
-        watchDisplay()
         if (InjectorClient.service == null) DiagLog.w("Mapper running but Shizuku injection is not ready yet (${InjectorClient.status})")
-        updateStatus("${cfg.name}: ${source.description}")
+        updateStatus("${template.name}: ${source.description}")
     }
 
     /** Switch the running mapper to another (or a just-saved) layout without restarting it. */
     private fun applyProfile(fileName: String) {
-        val cfg = try {
-            ProfileStore(this).load(fileName)
+        val t = try {
+            ProfileStore(this).loadTemplate(fileName)
         } catch (t: Throwable) {
             DiagLog.e("Cannot load layout $fileName; keeping the current one", t)
             return
         }
-        val problems = cfg.validate()
+        val problems = t.validate()
         if (problems.any { it.startsWith("error") }) {
             problems.forEach { DiagLog.e("Layout $fileName: $it") }
             return
         }
-        baseConfig = cfg
+        baseTemplate = t
         profileFile = fileName
-        engine?.updateConfig(scaleToDisplay(cfg))
-        DiagLog.i("Mapper now uses layout '${cfg.name}'")
-        updateStatus("${cfg.name}: ${controllers.active?.description ?: "no controller"}")
+        engine?.updateConfig(toPixels(t))
+        DiagLog.i("Mapper now uses layout '${t.name}'")
+        updateStatus("${t.name}: ${controllers.active?.description ?: "no controller"}")
     }
 
-    private fun currentDisplaySize(): Point {
-        val d = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
-        val p = Point()
-        @Suppress("DEPRECATION")
-        d.getRealSize(p) // logical size incl. rotation and One UI resolution setting = injection space
-        return p
-    }
-
-    private fun scaleToDisplay(cfg: MappingConfig): MappingConfig {
-        val p = currentDisplaySize()
-        val r = DisplayScaler.scale(cfg, p.x, p.y)
+    /**
+     * Injection-time scaling: the normalized template -> pixels of the live landscape display
+     * (WindowMetrics, cached and refreshed by [ScreenMonitor]).
+     */
+    private fun toPixels(t: LayoutTemplate): MappingConfig {
+        val monitor = screenMonitor
+        val screen = monitor?.size ?: ProfileStore(this).screen()
+        val r = CoordinateMapper.toPixels(t, screen)
         r.messages.forEach { if (it.startsWith("warning")) DiagLog.w(it) else DiagLog.i(it) }
+        if (monitor?.snapshot?.isPortrait == true) {
+            DiagLog.w("Display is currently portrait; coordinates assume the game is in landscape")
+        }
+        val errors = r.config.validate().filter { it.startsWith("error") }
+        errors.forEach { DiagLog.e("Layout at $screen: $it") }
         return r.config
     }
 
-    private var lastSize = Point()
-
-    private fun watchDisplay() {
-        val dm = getSystemService(DisplayManager::class.java)
-        lastSize = currentDisplaySize().let { Point(maxOf(it.x, it.y), minOf(it.x, it.y)) }
-        val l = object : DisplayManager.DisplayListener {
-            override fun onDisplayChanged(displayId: Int) {
-                if (displayId != Display.DEFAULT_DISPLAY) return
-                val p = currentDisplaySize()
-                val landscape = Point(maxOf(p.x, p.y), minOf(p.x, p.y))
-                if (landscape != lastSize) {
-                    lastSize = landscape
-                    DiagLog.i("Display resolution changed")
-                    baseConfig?.let { engine?.updateConfig(scaleToDisplay(it)) }
-                }
-            }
-            override fun onDisplayAdded(displayId: Int) = Unit
-            override fun onDisplayRemoved(displayId: Int) = Unit
-        }
-        dm.registerDisplayListener(l, main)
-        displayListener = l
+    /** Resolution changed (FHD+ <-> WQHD+, fold, ...): re-resolve the running layout. Main thread. */
+    private fun onScreenChanged() {
+        if (!running) return
+        baseTemplate?.let { engine?.updateConfig(toPixels(it)) }
     }
 
     private fun shutdown() {
-        displayListener?.let { getSystemService(DisplayManager::class.java).unregisterDisplayListener(it) }
-        displayListener = null
+        screenMonitor?.stop()
+        screenMonitor = null
         engine?.stop()
         engine = null
         controllers.stop()
